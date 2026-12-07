@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>口袋计算器</title>
+<style>
+/* VOICE: quiet, tactile, a pocket object
+   IDEA: a handheld calculator lying on a desk
+   PICTURE: the device itself, centred, large
+   COLOUR and TYPE: black body, graphite keys, orange operators; Inter light digits
+   LAYOUT: one centred device, history tape beside it on wide screens */
+:root{color-scheme:light dark;--bg:light-dark(#ececef,#0d0d0f);--ink:light-dark(#1b1b1f,#ededf0);--body:#000;--num:#333336;--fn:#a5a5a8;--op:#ff9f0a;--opa:#fff;--muted:light-dark(#6b6b72,#8e8e95)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.5 "Inter",system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:24px 16px;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+<style>
+.wrap{display:flex;gap:28px;align-items:stretch;flex-wrap:wrap;justify-content:center}
+.dev{width:min(360px,100%);background:var(--body);border-radius:44px;padding:28px 20px 24px;box-shadow:0 30px 60px -20px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.08)}
+.expr{color:#8e8e93;font-size:20px;text-align:right;min-height:30px;padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.disp{color:#fff;font-weight:300;text-align:right;padding:0 8px 14px;white-space:nowrap;overflow:hidden;line-height:1.1;font-size:84px;font-variant-numeric:tabular-nums;cursor:pointer;user-select:none}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.k{aspect-ratio:1;border:0;border-radius:50%;font:400 30px/1 inherit;font-family:inherit;color:#fff;background:var(--num);cursor:pointer;transition:filter .12s,background .2s,color .2s;-webkit-tap-highlight-color:transparent}
+.k:active,.k.flash{filter:brightness(1.6)}
+.k:focus-visible{outline:3px solid var(--op);outline-offset:2px}
+.k.fn{background:var(--fn);color:#000;font-size:26px}
+.k.op{background:var(--op);font-size:36px}
+.k.op.on{background:var(--opa);color:var(--op)}
+.k.zero{grid-column:span 2;aspect-ratio:auto;border-radius:999px;text-align:left;padding-left:30px}
+.tape{width:min(300px,100%);display:flex;flex-direction:column}
+.tape h2{font-size:17px;font-weight:500;margin:4px 0 10px;display:flex;justify-content:space-between;align-items:center}
+.tape button{font:inherit;font-size:14px;background:none;border:0;color:var(--op);cursor:pointer;min-height:44px;padding:0 4px}
+.tape ol{list-style:none;margin:0;padding:0;overflow-y:auto;max-height:440px}
+.tape li{padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--ink) 12%,transparent);text-align:right;cursor:pointer}
+.tape li small{display:block;color:var(--muted);font-size:14px}
+.tape li span{font-size:22px;font-variant-numeric:tabular-nums}
+.tape .empty{color:var(--muted);font-size:14px;cursor:default;text-align:left;border:0}
+.hint{color:var(--muted);font-size:13px;margin-top:10px}
+@media(max-width:700px){.tape{order:2}.tape ol{max-height:220px}}
+</style>
+<div class="wrap">
+  <main class="dev" aria-label="计算器">
+    <div class="expr" id="expr" aria-live="polite"></div>
+    <div class="disp" id="disp" title="点击复制结果">0</div>
+    <div class="keys" id="keys">
+      <button class="k fn" data-a="clear" id="ac">AC</button>
+      <button class="k fn" data-a="neg">+/−</button>
+      <button class="k fn" data-a="pct">%</button>
+      <button class="k op" data-op="/">÷</button>
+      <button class="k" data-d="7">7</button><button class="k" data-d="8">8</button><button class="k" data-d="9">9</button>
+      <button class="k op" data-op="*">×</button>
+      <button class="k" data-d="4">4</button><button class="k" data-d="5">5</button><button class="k" data-d="6">6</button>
+      <button class="k op" data-op="-">−</button>
+      <button class="k" data-d="1">1</button><button class="k" data-d="2">2</button><button class="k" data-d="3">3</button>
+      <button class="k op" data-op="+">+</button>
+      <button class="k zero" data-d="0">0</button>
+      <button class="k" data-d=".">.</button>
+      <button class="k op" data-a="eq">=</button>
+    </div>
+  </main>
+  <aside class="tape">
+    <h2>历史记录 <button id="clr">清空</button></h2>
+    <ol id="hist"></ol>
+    <p class="hint">支持键盘：数字、+ − * /、Enter、Esc、退格、%。点击结果可复制，点击历史可调回。</p>
+  </aside>
+</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const disp=$('disp'),exprEl=$('expr'),ac=$('ac'),hist=$('hist');
+const sym={'+':'+','-':'−','*':'×','/':'÷'};
+let cur='0',acc=null,op=null,fresh=false,lastOp=null,lastArg=null,history=[];
+try{history=JSON.parse(localStorage.getItem('calc-hist')||'[]')}catch(e){}
+
+const fmt=s=>{
+  if(s==='错误')return s;
+  const neg=s.startsWith('-');let t=neg?s.slice(1):s;
+  let [i,d]=t.split('.');
+  if(i.length>12||/e/.test(t)){const n=Number(s);return n.toExponential(6).replace('e+','e')}
+  i=i.replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  return (neg?'-':'')+i+(d!==undefined?'.'+d:'');
+};
+const clean=n=>{
+  if(!isFinite(n))return '错误';
+  let s=String(parseFloat(n.toPrecision(12)));
+  return s;
+};
+const calc=(a,b,o)=>{
+  a=Number(a);b=Number(b);
+  if(o==='+')return a+b;if(o==='-')return a-b;if(o==='*')return a*b;if(o==='/')return b===0?NaN:a/b;
+};
+function fit(){
+  disp.style.fontSize='84px';
+  let size=84;
+  while(disp.scrollWidth>disp.clientWidth&&size>32){size-=4;disp.style.fontSize=size+'px'}
+}
+function render(){
+  disp.textContent=fmt(cur);fit();
+  ac.textContent=(cur!=='0'&&!fresh)?'C':'AC';
+  document.querySelectorAll('[data-op]').forEach(b=>b.classList.toggle('on',b.dataset.op===op&&fresh));
+  exprEl.textContent=acc!==null&&op?fmt(acc)+' '+sym[op]:'';
+}
+function renderHist(){
+  hist.innerHTML=history.length?history.map((h,i)=>`<li data-i="${i}"><small></small><span></span></li>`).join(''):'<li class="empty">还没有计算记录</li>';
+  hist.querySelectorAll('li[data-i]').forEach(li=>{const h=history[li.dataset.i];li.querySelector('small').textContent=h.e;li.querySelector('span').textContent=fmt(h.r)});
+  try{localStorage.setItem('calc-hist',JSON.stringify(history))}catch(e){}
+}
+function digit(d){
+  if(cur==='错误'||fresh){cur='0';fresh=false}
+  if(d==='.'){if(!cur.includes('.'))cur+='.'}
+  else if(cur.replace(/[-.]/g,'').length>=12)return;
+  else cur=cur==='0'?d:cur==='-0'?'-'+d:cur+d;
+  render();
+}
+function setOp(o){
+  if(cur==='错误')return;
+  if(op&&!fresh&&acc!==null){cur=clean(calc(acc,cur,op))}
+  acc=cur;op=o;fresh=true;lastOp=null;render();
+}
+function equals(){
+  if(cur==='错误')return;
+  let a,b,o;
+  if(op){a=acc;b=fresh?acc:cur;o=op;lastOp=o;lastArg=b}
+  else if(lastOp){a=cur;b=lastArg;o=lastOp}
+  else return;
+  const r=clean(calc(a,b,o));
+  history.unshift({e:`${fmt(a)} ${sym[o]} ${fmt(b)} =`,r});history=history.slice(0,50);renderHist();
+  cur=r;acc=null;op=null;fresh=true;render();
+}
+function clear(){
+  if(ac.textContent==='C'){cur='0';render();return}
+  cur='0';acc=null;op=null;fresh=false;lastOp=null;render();
+}
+function neg(){if(cur==='错误')return;if(fresh){fresh=false}cur=cur.startsWith('-')?cur.slice(1):'-'+cur;render()}
+function pct(){
+  if(cur==='错误')return;
+  const v=Number(cur);
+  cur=clean((op==='+'||op==='-')&&acc!==null?Number(acc)*v/100:v/100);fresh=false;render();
+}
+function back(){if(fresh||cur==='错误')return;cur=cur.length>1&&cur!=='-0'?cur.slice(0,-1):'0';if(cur==='-')cur='0';render()}
+
+$('keys').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.d)digit(b.dataset.d);
+  else if(b.dataset.op)setOp(b.dataset.op);
+  else ({clear,neg,pct,eq:equals})[b.dataset.a]();
+});
+const flash=sel=>{const b=document.querySelector(sel);if(b){b.classList.add('flash');setTimeout(()=>b.classList.remove('flash'),110)}};
+document.addEventListener('keydown',e=>{
+  const k=e.key;
+  if(/^[0-9.]$/.test(k)){digit(k);flash(`[data-d="${k}"]`)}
+  else if('+-*/'.includes(k)&&k.length===1){setOp(k);flash(`[data-op="${k}"]`)}
+  else if(k==='Enter'||k==='='){e.preventDefault();equals();flash('[data-a="eq"]')}
+  else if(k==='Escape'){clear();flash('#ac')}
+  else if(k==='Backspace')back();
+  else if(k==='%'){pct();flash('[data-a="pct"]')}
+});
+disp.addEventListener('click',()=>{
+  navigator.clipboard?.writeText(cur).then(()=>{const o=exprEl.textContent;exprEl.textContent='已复制';setTimeout(()=>{exprEl.textContent=o},900)}).catch(()=>{});
+});
+hist.addEventListener('click',e=>{const li=e.target.closest('li[data-i]');if(!li)return;cur=history[li.dataset.i].r;fresh=true;render()});
+$('clr').addEventListener('click',()=>{history=[];renderHist()});
+new ResizeObserver(fit).observe(disp);
+render();renderHist();
+}
+</script>
+</body>
+</html>
